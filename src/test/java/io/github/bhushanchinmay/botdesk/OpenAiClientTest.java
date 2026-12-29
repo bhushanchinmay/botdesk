@@ -30,7 +30,7 @@ public final class OpenAiClientTest {
 
     private static OpenAiCompatibleClient client(Path dir, String url, double budget, Store store) {
         return new OpenAiCompatibleClient(Fixtures.config(dir, url, budget), store, HttpClient.newHttpClient(),
-                name -> name.equals("STUB_KEY") ? "sk-test" : null, Duration.ZERO);
+                name -> name.equals("STUB_KEY") ? "sk-test" : null, Duration.ZERO, Duration.ofSeconds(10));
     }
 
     private static LlmClient.Request ask(long taskId, String role) {

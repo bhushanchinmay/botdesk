@@ -132,6 +132,26 @@ git credentials for that remote. Without a token, release keeps the branch local
 - Commits use the `git` name and email in `botdesk.json`.
 - Other settings: `maxAgentSteps` (30), `reviewPassScore` (8), `maxRepairCycles` (2), `checkTimeoutSeconds` (600).
 - **Routines** run a task on a schedule, for example nightly `maintenance`. Minimum interval: 1 hour.
+- **`requestsPerMinute`** on a provider keeps botdesk under that API key's limit. Extra requests wait their turn.
+- **`fallback`** on a role names a second model to use while the first is unavailable:
+
+```json
+"reviewer": { "provider": "openrouter", "model": "openai/gpt-5.5",
+              "fallback": { "provider": "commandcode", "model": "your-second-model" } }
+```
+
+  Pick a fallback on another provider, so one outage does not take out both. Keep the reviewer's fallback in a
+  different family from the engineer. The setup check tests fallbacks too.
+
+### When a model is unavailable
+
+| What happens | What botdesk does |
+|---|---|
+| Busy (429), server error or lost connection | Tries up to 3 times. Waits longer each time, with some randomness, and obeys `Retry-After` up to 30 s |
+| No answer within 180 s | Does not ask the same model again, because it may already have charged for the work |
+| 5 failures in a row | Stops calling that model for 30 s, then sends one test call |
+| Still unavailable | Uses the role's `fallback` and notes it on the task timeline. Without one, the task fails with a retry button |
+| Wrong key, no credit or a bad request | Fails at once and shows the error. A fallback would hide a problem you need to fix |
 
 `botdesk.json` documents each setting with `//` comments. Config files are checked strictly at startup:
 an unknown key (a typo like `reviewPassScor`), a wrong type (`"port": "8080"`) or an out-of-range number
@@ -171,7 +191,7 @@ Anything else goes to the lead, which can create tasks for you.
 
 ```bash
 ./build.sh          # builds botdesk.jar with plain javac
-./build.sh test     # 48 tests: real git repos, a scripted fake model; no network, no API cost
+./build.sh test     # 60 tests: real git repos, a scripted fake model; no network, no API cost
 ```
 
 ## 9a. Token use: code first, models last
@@ -203,7 +223,7 @@ orchestrator/ TaskService (state changes), Orchestrator (picks the next task)
 agent/        Workspace (sandbox), ToolLoopAgent (the loop), CodingEngine (the interface)
   tool/       Tool, ToolRegistry, BuiltInTools
 quality/      Gate, QualityGates, BuiltInGates
-llm/          one client for any OpenAI-compatible provider
+llm/          one client for any OpenAI-compatible provider, with CircuitBreaker, RateLimiter and Backoff
 project/      projects, playbooks, Git, GitHub          store/    Store, JsonFileStore
 web/ chat/ slack/   the ways you talk to the team       json/     a small JSON parser
 ```
@@ -223,6 +243,7 @@ Design decisions are recorded in [docs/adr/](docs/adr/).
 | Approval bound to a commit SHA | What you reviewed is exactly what ships | Any later change needs approval again |
 | Single orchestrator thread | No races between task steps; a task is changed by one thread at a time (see `Task`) | One step at a time; fine for one person |
 | Graceful shutdown | Waits 30 s for an in-flight step, then interrupts it so it fails cleanly into FAILED | A step cut off mid-way must be retried |
+| Circuit breaker per model, rate limit per provider | One broken model does not block others on the same provider, but they all share one API key's limit | If a whole provider is down, each model finds out on its own |
 | One JSON file as the store | Zero setup; atomic write via temp file + rename | Move to SQLite past a few thousand tasks; only `Store` changes |
 | No framework, no libraries | About 100 MB RAM, every line readable | Hand-written JSON and HTTP routing |
 
@@ -233,6 +254,7 @@ Design decisions are recorded in [docs/adr/](docs/adr/).
 - **Search has a 3 second budget.** A model can pass any regex to `search`; a pathological one stops with a
   "too slow" message instead of hanging the orchestrator thread. Simple, but it is a time box, not a regex engine
   without backtracking.
+- **Breaker and rate limit state is in memory.** A restart forgets it. Fine while one process runs botdesk.
 - **One engineer per task.** Next: the lead splits large features into ordered sub-tasks.
 - **Corrections loop.** Next: turn repeated review feedback into new playbook rules, with your approval.
 

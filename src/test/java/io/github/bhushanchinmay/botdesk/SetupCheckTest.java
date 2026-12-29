@@ -28,7 +28,7 @@ public final class SetupCheckTest {
         roles.put("engineer", new Config.Role("engineer", "p", engineer, 0, 0));
         roles.put("reviewer", new Config.Role("reviewer", "p", reviewer, 0, 0));
         return new Config("127.0.0.1", 0, ZoneId.of("UTC"), null, null, null, null, 1, 2, 10, 8, 30, 10, 1,
-                Map.of("p", new Config.Provider("p", url, "P_KEY", Map.of(), Map.of())), roles,
+                Map.of("p", new Config.Provider("p", url, "P_KEY", Map.of(), Map.of(), 0)), roles,
                 new Config.GitIdentity("a", "b"), "GITHUB_TOKEN", List.of(), new Config.Slack(false, "", "", "", List.of()), List.of());
     }
 
@@ -61,6 +61,18 @@ public final class SetupCheckTest {
             String out = run(config(s.url(), "coder-1", "fast-chat-1", "nope-model"), k -> "xpl_good", ok);
             check(out.contains("does not support tool calling"), "engineer without tools caught: " + out);
             check(out.contains("does not list model 'nope-model'"), "unknown model caught");
+        }
+    }
+
+    // Otherwise a broken fallback stays hidden until the day it is needed.
+    public static void testFallbackIsCheckedToo() throws Exception {
+        try (Fixtures.StubServer s = new Fixtures.StubServer().on("/models", 200, MODELS)) {
+            Config c = config(s.url(), "coder-1", "coder-1", "reviewer-1");
+            c.roles().put("engineer", new Config.Role("engineer", "p", "coder-1", 0, 0,
+                    new Config.Role("engineer", "p", "fast-chat-1", 0, 0)));
+            boolean[] ok = new boolean[1];
+            String out = run(c, k -> "xpl_good", ok);
+            check(!ok[0] && out.contains("engineer fallback (p / fast-chat-1)") && out.contains("does not support tool calling"), out);
         }
     }
 
