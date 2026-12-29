@@ -28,7 +28,8 @@ A review found three gaps in the first version. Each now has a test in `Workspac
 
 The path rules compared the text of a path. The file system decides which file a name means, and one file can have
 many names: other capitals on a Mac, another Unicode form, or a link. Seven of nine tried routes got past the rules,
-and two of them wrote outside the worktree. Every rule now compares real paths. For a new file, that is the real path
+and two of them wrote outside the worktree. In a task worktree `.git` is a small
+pointer file, and `.GIT` let the agent rewrite it. Every rule now compares real paths. For a new file, that is the real path
 of its nearest existing folder plus the rest.
 
 Still open: a check could swap a folder for a link between the comparison and the write. One container per check is

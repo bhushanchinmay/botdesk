@@ -82,6 +82,23 @@ public final class WorkspaceTest {
         }
     }
 
+    // The engineer works in a git worktree, where .git is a small file that points to the real git folder.
+    public static void testGitPointerOfAWorktreeIsOffLimits() throws Exception {
+        Path dir = Fixtures.tempDir();
+        Project p = Fixtures.gitProject(dir, "");
+        Fixtures.sh(p.repo(), "git worktree add -q ../task -b task");
+        Path task = dir.resolve("task");
+        Workspace ws = new Workspace(task, p, Duration.ofSeconds(5));
+        Files.createSymbolicLink(task.resolve("gitlink"), Path.of(".git"));
+        String pointer = Files.readString(task.resolve(".git"));
+
+        check(tryToWrite(ws, ".git"), ".git should be refused");
+        check(tryToWrite(ws, "gitlink"), "a link to .git should be refused");
+        tryToWrite(ws, ".GIT");
+
+        eq(pointer, Files.readString(task.resolve(".git")), "git pointer unchanged");
+    }
+
     public static void testNewFoldersAndSafeLinksStillWork() throws Exception {
         Workspace ws = ws(Fixtures.tempDir(), Duration.ofSeconds(5));
         Files.createSymbolicLink(ws.root().resolve("code"), Path.of("src"));
