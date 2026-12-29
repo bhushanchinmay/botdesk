@@ -23,3 +23,13 @@ A review found three gaps in the first version. Each now has a test in `Workspac
   in a `CharSequence` that throws after a 3 second deadline. Small and dependency-free; a non-backtracking engine
   (RE2/J) would be the stronger fix if we ever accept a library.
 
+
+## Update: names are not files
+
+The path rules compared the text of a path. The file system decides which file a name means, and one file can have
+many names: other capitals on a Mac, another Unicode form, or a link. Seven of nine tried routes got past the rules,
+and two of them wrote outside the worktree. Every rule now compares real paths. For a new file, that is the real path
+of its nearest existing folder plus the rest.
+
+Still open: a check could swap a folder for a link between the comparison and the write. One container per check is
+the answer to that too.

@@ -47,6 +47,61 @@ public final class WorkspaceTest {
         }
     }
 
+    // A Mac treats TEST.SH and test.sh as one file. Linux makes a second file. The real one must stay as it was on both.
+    public static void testOtherSpellingsReachNoForbiddenFile() throws Exception {
+        Workspace ws = ws(Fixtures.tempDir(), Duration.ofSeconds(5));
+        Files.writeString(ws.root().resolve("caf\u00e9.sh"), "original");
+        Project p = new Project("calc", ws.root(), "main", Map.of(), List.of(), List.of(), List.of("test.sh", "caf\u00e9.sh"), "", "origin");
+        ws = new Workspace(ws.root(), p, Duration.ofSeconds(5));
+        String gitConfig = Files.readString(ws.root().resolve(".git/config"));
+
+        for (String name : List.of("TEST.SH", ".GIT/config", "cafe\u0301.sh")) tryToWrite(ws, name);
+
+        check(Files.readString(ws.root().resolve("test.sh")).contains("grep"), "protected file unchanged");
+        eq(gitConfig, Files.readString(ws.root().resolve(".git/config")), "git config unchanged");
+        eq("original", Files.readString(ws.root().resolve("caf\u00e9.sh")), "accented name unchanged");
+    }
+
+    public static void testLinksReachNoForbiddenFile() throws Exception {
+        Path dir = Fixtures.tempDir().toRealPath();
+        Workspace ws = ws(dir, Duration.ofSeconds(5));
+        Path outside = Files.createDirectory(dir.resolve("outside"));
+        Files.createSymbolicLink(ws.root().resolve("runner"), Path.of("test.sh"));
+        Files.createSymbolicLink(ws.root().resolve("gitlink"), Path.of(".git"));
+        Files.createSymbolicLink(ws.root().resolve("out"), outside);
+        Files.createSymbolicLink(ws.root().resolve("broken"), outside.resolve("new.txt"));
+
+        for (String name : List.of("runner", "gitlink/new.txt", "out/folder/new.txt", "broken")) {
+            check(tryToWrite(ws, name), name + " should be refused");
+        }
+
+        check(Files.readString(ws.root().resolve("test.sh")).contains("grep"), "protected file unchanged");
+        check(!Files.exists(ws.root().resolve(".git/new.txt")), "nothing written into .git");
+        try (var files = Files.list(outside)) {
+            eq(0L, files.count(), "nothing written outside the workspace");
+        }
+    }
+
+    public static void testNewFoldersAndSafeLinksStillWork() throws Exception {
+        Workspace ws = ws(Fixtures.tempDir(), Duration.ofSeconds(5));
+        Files.createSymbolicLink(ws.root().resolve("code"), Path.of("src"));
+        ws.writeFile("src/a/b/New.java", "class New {}");
+        ws.writeFile("code/Linked.java", "class Linked {}");
+        ws.writeFile("test.sh.md", "not the protected file");
+        check(ws.readFile("src/a/b/New.java").contains("New"), "new folders are created");
+        check(ws.readFile("src/Linked.java").contains("Linked"), "a link inside the workspace is fine");
+    }
+
+    /** Returns true when the write was refused. */
+    private static boolean tryToWrite(Workspace ws, String name) throws Exception {
+        try {
+            ws.writeFile(name, "changed by the agent");
+            return false;
+        } catch (SecurityException expected) {
+            return true;
+        }
+    }
+
     public static void testReplaceNeedsUniqueMatch() throws Exception {
         Workspace ws = ws(Fixtures.tempDir(), Duration.ofSeconds(5));
         ws.writeFile("src/dup.txt", "x\nx\n");
