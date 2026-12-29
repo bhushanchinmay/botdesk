@@ -17,11 +17,13 @@ to the dead model and none were answered.
   thread runs all tasks, and three 180 second waits would hold it for nine minutes.
 - **Plain Java, not Resilience4j.** The project has no libraries, and each part is under 40 lines.
 
-**Consequences.** In the same simulated outage, the dead model gets 5 requests and the fallback answers all 10 calls.
-Without a fallback, a role still fails, but quickly and without calling the dead model.
+**Consequences.** The same simulated outage now sends 5 requests to the dead model, and the fallback answers all 10
+calls. In a longer outage, the dead model also gets one test call about every 30 seconds. Without a fallback, calls
+still fail, but quickly and without calling the dead model.
 
 - A timeout now fails after one try instead of three when the role has no fallback.
 - A fallback writes with a different model, so quality may change mid-task. The timeline shows each switch, and the
   gates, reviewer and your approval still apply.
+- Waiting for the rate limit has no cap, so a very low `requestsPerMinute` slows every task down.
 - The state lives in memory. Several botdesk processes sharing one key would need a shared store for the rate limit.
 - A reply with status 200 but no usable answer still fails the call. It may have cost money, so it is not retried.
