@@ -191,7 +191,7 @@ Anything else goes to the lead, which can create tasks for you.
 
 ```bash
 ./build.sh          # builds botdesk.jar with plain javac
-./build.sh test     # 60 tests: real git repos, a scripted fake model; no network, no API cost
+./build.sh test     # 65 tests: real git repos, a scripted fake model; no network, no API cost
 ```
 
 ## 9a. Token use: code first, models last

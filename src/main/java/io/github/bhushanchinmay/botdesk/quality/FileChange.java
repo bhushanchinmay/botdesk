@@ -1,9 +1,6 @@
 package io.github.bhushanchinmay.botdesk.quality;
 
-/**
- * One changed file from {@code git diff --name-status}.
- * For renames git prints "R100\told\tnew"; the path kept here is the new one.
- */
+/** One changed file from {@code git diff --name-status --no-renames}. */
 public record FileChange(char status, String path) {
 
     public static FileChange parse(String nameStatusLine) {
@@ -11,7 +8,7 @@ public record FileChange(char status, String path) {
         if (parts.length < 2 || parts[0].isEmpty()) {
             throw new IllegalArgumentException("Not a name-status line: " + nameStatusLine);
         }
-        return new FileChange(parts[0].charAt(0), parts[parts.length - 1]);
+        return new FileChange(parts[0].charAt(0), parts[1]);
     }
 
     public boolean isDeleted() { return status == 'D'; }

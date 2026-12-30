@@ -50,9 +50,9 @@ public final class Git {
 
     public String diff(Path worktree, String base) { return run(worktree, "diff", base + "..HEAD"); }
 
-    /** Lines like "M\tsrc/Cart.java" or "D\ttests/CartTest.java". */
+    /** Lines like "M\tsrc/Cart.java" or "D\ttests/CartTest.java". A rename is a D plus an A, so the gates see both names. */
     public List<String> nameStatus(Path worktree, String base) {
-        String out = run(worktree, "diff", "--name-status", base + "..HEAD").trim();
+        String out = run(worktree, "diff", "--name-status", "--no-renames", base + "..HEAD").trim();
         return out.isEmpty() ? List.of() : Arrays.asList(out.split("\n"));
     }
 

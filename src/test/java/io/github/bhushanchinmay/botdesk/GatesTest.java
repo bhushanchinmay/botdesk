@@ -1,6 +1,8 @@
 package io.github.bhushanchinmay.botdesk;
 
 import io.github.bhushanchinmay.botdesk.agent.Workspace;
+import io.github.bhushanchinmay.botdesk.config.Config;
+import io.github.bhushanchinmay.botdesk.project.Git;
 import io.github.bhushanchinmay.botdesk.project.Playbook;
 import io.github.bhushanchinmay.botdesk.project.Project;
 import io.github.bhushanchinmay.botdesk.quality.Gate;
@@ -40,8 +42,18 @@ public final class GatesTest {
         // Fake key: made-up letters in the "sk-" shape, only to prove the secret gate catches it.
         check(run(BUGFIX, List.of("M\tsrc/calc.txt", "A\ttests/t.txt"),
                 "+key = \"sk-abcdefghijklmnopqrstuvwxyz123\"", GREEN).get(0).contains("secret"), "secret caught");
-        check(run(BUGFIX, List.of("R100\tsrc/old.txt\tsrc/calc.txt", "A\ttests/t.txt"), "", GREEN).isEmpty(),
-                "renames are read by their new path");
+    }
+
+    // Regression: git reports a rename as one line, and the gates only read the new name. Moving a test
+    // or a protected file away therefore looked harmless.
+    public static void testMovingAFileAwayCountsAsDeletingIt() {
+        Project p = Fixtures.gitProject(Fixtures.tempDir(), "");
+        Fixtures.sh(p.repo(), "git mv tests/existing_test.txt notes.txt && git mv test.sh old.txt && echo new > tests/add_test.txt"
+                + " && git add -A && git -c user.name=t -c user.email=t@t commit -q -m move");
+        List<String> changes = new Git(new Config.GitIdentity("t", "t@t")).nameStatus(p.repo(), "HEAD~1");
+        List<String> problems = GATES.check(GateInput.fromNameStatus(p, BUGFIX, changes, "", GREEN));
+        check(problems.stream().anyMatch(s -> s.contains("deleted: tests/existing_test.txt")), "moved test is caught: " + problems);
+        check(problems.stream().anyMatch(s -> s.contains("Protected file changed: test.sh")), "moved test runner is caught: " + problems);
     }
 
     public static void testReadOnlyTasks() {
