@@ -121,6 +121,23 @@ public final class WorkspaceTest {
         }
     }
 
+    // A protected file that does not exist yet has no real path to compare, so its name must match in any capitals.
+    public static void testMissingProtectedFilesCannotBeCreatedInOtherCapitals() throws Exception {
+        Path dir = Fixtures.tempDir();
+        Project p = new Project("p", dir, "main", Map.of(), List.of(), List.of(), List.of(".github/", "run-ci.sh"), "", "origin", "");
+        Workspace ws = new Workspace(dir, p, Duration.ofSeconds(5));
+        for (String bad : List.of("RUN-CI.sh", ".GitHub/workflows/x.yml")) {
+            check(p.isProtected(bad), "the gate sees " + bad);
+            try {
+                ws.writeFile(bad, "exit 0");
+                throw new AssertionError("write to " + bad + " should be refused");
+            } catch (SecurityException expected) {
+                // good
+            }
+        }
+        check(!p.isProtected("run-ci.sh.txt"), "a longer name is not the protected file");
+    }
+
     public static void testReplaceNeedsUniqueMatch() throws Exception {
         Workspace ws = ws(Fixtures.tempDir(), Duration.ofSeconds(5));
         ws.writeFile("src/dup.txt", "x\nx\n");

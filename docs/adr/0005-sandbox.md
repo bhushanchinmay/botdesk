@@ -32,6 +32,10 @@ and two of them wrote outside the worktree. In a task worktree `.git` is a small
 pointer file, and `.GIT` let the agent rewrite it. Every rule now compares real paths. For a new file, that is the real path
 of its nearest existing folder plus the rest.
 
+A protected file that does not exist yet has no real path to compare. On a Mac, an agent could create `RUN-CI.sh` where
+`run-ci.sh` was protected but missing. So protected names now also ignore capitals. The cost: on Linux, where those are
+two different files, both are refused. Other Unicode forms of a missing name are still not caught.
+
 Still open: a check could swap a folder for a link between the comparison and the write. One container per check is
 the answer to that too.
 
