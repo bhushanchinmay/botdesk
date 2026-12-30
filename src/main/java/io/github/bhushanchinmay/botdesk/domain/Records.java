@@ -25,7 +25,7 @@ public final class Records {
     public enum RequestKind { CONFIRM_TASK, FINAL_APPROVAL, ESCALATION, ERROR, BUDGET }
 
     /**
-     * Something only Chinmay can decide. outputVersion binds an approval to one exact output:
+     * Something only the user can decide. outputVersion binds an approval to one exact output:
      * if the output changes after the request was raised, the approval is refused as stale.
      */
     public record HumanRequest(long id, long taskId, RequestKind kind, String prompt, int outputVersion,

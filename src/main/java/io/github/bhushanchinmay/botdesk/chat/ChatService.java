@@ -74,9 +74,9 @@ public final class ChatService {
         String kinds = registry.playbooks().stream().map(p -> "- " + p.kind() + ": " + p.description())
                 .collect(Collectors.joining("\n"));
         String system = """
-                You are the lead of Chinmay's software team of AI agents. You coordinate; you never write code here.
+                You are the lead of the user's software team of AI agents. You coordinate; you never write code here.
                 Answer questions about projects and tasks using the state below. Be short and direct.
-                If Chinmay asks for work, create one task: pick the project and the kind of work.
+                If the user asks for work, create one task: pick the project and the kind of work.
                 Return only JSON: {"reply": "...", "createTask": null or {"project": "...", "kind": "...", "title": "...", "goal": "..."}}
                 """ + "\nProjects:\n" + projects + "\n\nKinds of work:\n" + kinds + "\n\nCurrent state:\n" + status();
 

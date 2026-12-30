@@ -30,6 +30,15 @@ public final class ChatServiceTest {
         eq(2, llm.calls("lead"), "commands never call the model");
     }
 
+    public static void testSystemPromptNamesNoPerson() {
+        Fixtures.FakeLlm llm = new Fixtures.FakeLlm().text("lead", "{\"reply\":\"ok\",\"createTask\":null}");
+        PipelineTest.Rig r = PipelineTest.rig(llm, "", new GitHub(null, HttpClient.newHttpClient()));
+        ChatService chat = new ChatService(r.store(), Fixtures.registry(r.project()), r.tasks(), llm);
+        chat.handle("hello", "dashboard");
+        String system = String.valueOf(llm.requests.get(0).messages().get(0).get("content"));
+        check(!system.contains("Chinmay"), "system prompt names a person: " + system);
+    }
+
     public static void testUnknownProjectIsRejected() {
         Fixtures.FakeLlm llm = new Fixtures.FakeLlm().text("lead",
                 "{\"reply\":\"ok\",\"createTask\":{\"project\":\"nope\",\"kind\":\"bugfix\",\"title\":\"x\",\"goal\":\"y\"}}");
