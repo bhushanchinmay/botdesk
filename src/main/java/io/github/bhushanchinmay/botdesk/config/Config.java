@@ -27,12 +27,17 @@ public record Config(
         GitIdentity git, String githubTokenEnv,
         List<Routine> routines, Slack slack, List<String> allowedHosts) {
 
-    /** Any OpenAI-compatible endpoint: OpenRouter, Experiential Labs, Command Code, etc. */
+    /** Any OpenAI-compatible endpoint: OpenRouter, Experiential Labs, Command Code, etc. requestsPerMinute 0 = no limit. */
     public record Provider(String name, String baseUrl, String apiKeyEnv,
-                           Map<String, String> headers, Map<String, Object> extraBody) {}
+                           Map<String, String> headers, Map<String, Object> extraBody, int requestsPerMinute) {}
 
-    /** Prices are per million tokens; used only when the provider does not report cost itself. */
-    public record Role(String name, String provider, String model, double inputUsdPerM, double outputUsdPerM) {}
+    /** Prices are per million tokens; used only when the provider does not report cost itself.
+     * fallback is the model to use while this one is unavailable, or null. */
+    public record Role(String name, String provider, String model, double inputUsdPerM, double outputUsdPerM, Role fallback) {
+        public Role(String name, String provider, String model, double inputUsdPerM, double outputUsdPerM) {
+            this(name, provider, model, inputUsdPerM, outputUsdPerM, null);
+        }
+    }
 
     /** The name and email on commits the team makes. */
     public record GitIdentity(String name, String email) {}
@@ -52,8 +57,10 @@ public record Config(
             "checkTimeoutSeconds", "monthlyBudgetUsd", "taskBudgetUsd", "providers", "roles", "git",
             "githubTokenEnv", "routines", "slack");
     private static final Set<String> SERVER_KEYS = Set.of("bind", "port", "allowedHosts");
-    private static final Set<String> PROVIDER_KEYS = Set.of("baseUrl", "apiKeyEnv", "headers", "extraBody");
-    private static final Set<String> ROLE_KEYS = Set.of("provider", "model", "inputUsdPerM", "outputUsdPerM");
+    private static final Set<String> PROVIDER_KEYS = Set.of("baseUrl", "apiKeyEnv", "headers", "extraBody",
+            "requestsPerMinute");
+    private static final Set<String> ROLE_KEYS = Set.of("provider", "model", "inputUsdPerM", "outputUsdPerM", "fallback");
+    private static final Set<String> FALLBACK_KEYS = Set.of("provider", "model", "inputUsdPerM", "outputUsdPerM");
     private static final Set<String> GIT_KEYS = Set.of("name", "email");
     private static final Set<String> ROUTINE_KEYS = Set.of("name", "project", "kind", "title", "goal",
             "everyHours", "enabled");
@@ -90,17 +97,27 @@ public record Config(
             Map<String, String> headers = new LinkedHashMap<>();
             Obj.map(m, "headers").forEach((k, hv) -> headers.put(k, String.valueOf(hv)));
             providers.put(name, new Provider(name, stripSlash(Obj.str(m, "baseUrl", "")),
-                    Obj.str(m, "apiKeyEnv", ""), headers, Obj.map(m, "extraBody")));
+                    Obj.str(m, "apiKeyEnv", ""), headers, Obj.map(m, "extraBody"),
+                    Obj.intIn(m, "requestsPerMinute", 0, 0, 10_000)));
         });
 
         Map<String, Role> roles = new LinkedHashMap<>();
         Obj.map(root, "roles").forEach((name, v) -> {
             Map<String, Object> m = cast(v);
             Obj.requireKnownKeys(m, "roles." + name, ROLE_KEYS);
-            Role role = new Role(name, Obj.str(m, "provider", ""), Obj.str(m, "model", ""),
-                    Obj.dblIn(m, "inputUsdPerM", 0, 0, 1000), Obj.dblIn(m, "outputUsdPerM", 0, 0, 1000));
-            if (!providers.containsKey(role.provider())) {
-                throw new IllegalArgumentException("Role '" + name + "' uses unknown provider '" + role.provider() + "'");
+            Role fallback = null;
+            if (m.containsKey("fallback")) {
+                String where = "roles." + name + ".fallback";
+                if (!(m.get("fallback") instanceof Map)) {
+                    throw new IllegalArgumentException(where + " must be an object with a provider and a model");
+                }
+                Map<String, Object> f = Obj.map(m, "fallback");
+                Obj.requireKnownKeys(f, where, FALLBACK_KEYS);
+                fallback = role(name, f, null, providers);
+            }
+            Role role = role(name, m, fallback, providers);
+            if (fallback != null && fallback.provider().equals(role.provider()) && fallback.model().equals(role.model())) {
+                throw new IllegalArgumentException("Role '" + name + "' falls back to the same model. Pick a different one.");
             }
             roles.put(name, role);
         });
@@ -138,6 +155,15 @@ public record Config(
                 Obj.dblIn(root, "monthlyBudgetUsd", 10, 0, 10_000), Obj.dblIn(root, "taskBudgetUsd", 2, 0, 1_000),
                 providers, roles, git, Obj.str(root, "githubTokenEnv", "GITHUB_TOKEN"), routines, slack,
                 Obj.strings(server, "allowedHosts"));
+    }
+
+    private static Role role(String name, Map<String, Object> m, Role fallback, Map<String, Provider> providers) {
+        Role role = new Role(name, Obj.str(m, "provider", ""), Obj.str(m, "model", ""),
+                Obj.dblIn(m, "inputUsdPerM", 0, 0, 1000), Obj.dblIn(m, "outputUsdPerM", 0, 0, 1000), fallback);
+        if (!providers.containsKey(role.provider())) {
+            throw new IllegalArgumentException("Role '" + name + "' uses unknown provider '" + role.provider() + "'");
+        }
+        return role;
     }
 
     @SuppressWarnings("unchecked")

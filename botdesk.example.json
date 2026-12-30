@@ -44,7 +44,10 @@
     }
   },
 
+  // Optional in a provider: "requestsPerMinute": 20 keeps botdesk under that key's limit. 0 or absent means no limit.
+
   // Which model fills each role. Optional inputUsdPerM / outputUsdPerM price a provider that does not report cost.
+  // Optional: "fallback": { "provider": "commandcode", "model": "..." } is used while the main model is unavailable.
   "roles": {
     "lead":     { "provider": "openrouter", "model": "anthropic/claude-opus-5.5" },
     "engineer": { "provider": "openrouter", "model": "anthropic/claude-sonnet-5.5" },

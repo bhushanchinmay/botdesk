@@ -9,8 +9,10 @@ import io.github.bhushanchinmay.botdesk.store.Store;
 import java.io.IOException;
 import java.net.URI;
 import java.net.http.HttpClient;
+import java.net.http.HttpConnectTimeoutException;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.net.http.HttpTimeoutException;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
@@ -19,7 +21,10 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ThreadLocalRandom;
 import java.util.function.UnaryOperator;
+import java.util.logging.Logger;
 
 /**
  * Talks to any provider that speaks the OpenAI /chat/completions format.
@@ -29,37 +34,64 @@ import java.util.function.UnaryOperator;
  * Section map:
  *  1. Budget guard: refuse the call before spending money.
  *  2. Build the request body from role + provider config.
- *  3. Send with retries on rate limits and server errors.
+ *  3. Send: circuit breaker, then rate limit, then the request. Retry when the model is busy or failing.
  *  4. Parse text, tokens and cost; record the call in the store.
+ * If the model stays unavailable, all four run once more with the role's fallback (docs/adr/0006-model-outages.md).
  */
 public final class OpenAiCompatibleClient implements LlmClient {
 
+    private static final Logger LOG = Logger.getLogger(OpenAiCompatibleClient.class.getName());
     private static final int MAX_ATTEMPTS = 3;
+    /** A longer wait would hold up every other task, because one thread runs them all. */
+    private static final Duration MAX_RETRY_AFTER = Duration.ofSeconds(30);
 
     private final Config config;
     private final Store store;
     private final HttpClient http;
     private final UnaryOperator<String> env;
     private final Duration retryBackoff;
+    private final Duration requestTimeout;
+    /** Per model: one provider can host many models, and one failing says nothing about the others. */
+    private final Map<List<String>, CircuitBreaker> breakers = new ConcurrentHashMap<>();
+    /** Per provider: providers count requests per API key, across all models. */
+    private final Map<String, RateLimiter> limiters = new ConcurrentHashMap<>();
 
     /** @param http shared client: HttpClient is immutable and thread-safe, and reusing it reuses connections. */
     public OpenAiCompatibleClient(Config config, Store store, HttpClient http) {
-        this(config, store, http, System::getenv, Duration.ofSeconds(2));
+        this(config, store, http, System::getenv, Duration.ofSeconds(2), Duration.ofSeconds(180));
     }
 
-    /** Test constructor: inject env lookup and a zero backoff. */
+    /** Test constructor: inject env lookup, a zero backoff and a short timeout. */
     public OpenAiCompatibleClient(Config config, Store store, HttpClient http,
-                                  UnaryOperator<String> env, Duration retryBackoff) {
+                                  UnaryOperator<String> env, Duration retryBackoff, Duration requestTimeout) {
         this.config = config;
         this.store = store;
         this.http = http;
         this.env = env;
         this.retryBackoff = retryBackoff;
+        this.requestTimeout = requestTimeout;
     }
 
     @Override
     public Result complete(Request request) {
         Config.Role role = config.role(request.role());
+        try {
+            return call(role, request);
+        } catch (UnavailableException e) {
+            Config.Role fallback = role.fallback();
+            if (fallback == null) throw new LlmException(e.getMessage(), e);
+            String note = e.getMessage() + ". Using " + fallback.provider() + " / " + fallback.model() + " instead";
+            LOG.warning(note);
+            if (request.taskId() > 0) store.addEvent(request.taskId(), role.name(), "fallback", note);
+            try {
+                return call(fallback, request);
+            } catch (UnavailableException | LlmException second) {
+                throw new LlmException(e.getMessage() + ". The fallback failed too: " + second.getMessage(), second);
+            }
+        }
+    }
+
+    private Result call(Config.Role role, Request request) {
         Config.Provider provider = config.provider(role.provider());
 
         // 1. Budget guard
@@ -73,7 +105,7 @@ public final class OpenAiCompatibleClient implements LlmClient {
         String body = Json.write(buildBody(role, provider, request));
 
         // 3. Send with retries
-        String responseBody = send(provider, apiKey, body);
+        String responseBody = send(provider, role.model(), apiKey, body);
 
         // 4. Parse and record
         Result result = parse(responseBody, role, provider);
@@ -111,33 +143,59 @@ public final class OpenAiCompatibleClient implements LlmClient {
         return body;
     }
 
-    private String send(Config.Provider provider, String apiKey, String body) {
+    private String send(Config.Provider provider, String model, String apiKey, String body) {
         HttpRequest.Builder builder = HttpRequest.newBuilder(URI.create(provider.baseUrl() + "/chat/completions"))
-                .timeout(Duration.ofSeconds(180))
+                .timeout(requestTimeout)
                 .header("Content-Type", "application/json")
                 .header("Authorization", "Bearer " + apiKey)
                 .POST(HttpRequest.BodyPublishers.ofString(body));
         provider.headers().forEach(builder::header);
         HttpRequest httpRequest = builder.build();
 
-        LlmException last = null;
-        for (int attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
-            try {
-                HttpResponse<String> response = http.send(httpRequest, HttpResponse.BodyHandlers.ofString());
-                int status = response.statusCode();
-                if (status == 200) return response.body();
-                last = new LlmException(provider.name() + " returned HTTP " + status + ": " + truncate(response.body()));
-                boolean retryable = status == 429 || status >= 500;
-                if (!retryable) throw last;
-            } catch (IOException e) {
-                last = new LlmException(provider.name() + " request failed: " + e.getMessage(), e);
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-                throw new LlmException("Interrupted", e);
+        String target = provider.name() + " / " + model;
+        CircuitBreaker breaker = breakers.computeIfAbsent(List.of(provider.name(), model), k -> new CircuitBreaker());
+        UnavailableException last = null;
+        try {
+            for (int attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
+                if (!breaker.allows(System.nanoTime())) {
+                    throw last != null ? last : new UnavailableException(target + " keeps failing, so calls to it are paused for up to "
+                            + CircuitBreaker.PAUSE.toSeconds() + " seconds", null);
+                }
+                waitForRateLimit(provider);
+                Duration retryAfter = Duration.ZERO;
+                try {
+                    HttpResponse<String> response = http.send(httpRequest, HttpResponse.BodyHandlers.ofString());
+                    int status = response.statusCode();
+                    String error = target + " returned HTTP " + status + ": " + truncate(response.body());
+                    if (status >= 500) {
+                        breaker.failed(System.nanoTime());
+                    } else if (status != 429) { // 429 means busy: not proof of an outage, and not proof of health
+                        breaker.succeeded();
+                        if (status == 200) return response.body();
+                        throw new LlmException(error);
+                    }
+                    last = new UnavailableException(error, null);
+                    retryAfter = response.headers().firstValue("Retry-After").map(Backoff::retryAfter).orElse(Duration.ZERO);
+                } catch (IOException e) {
+                    breaker.failed(System.nanoTime());
+                    last = new UnavailableException(target + " request failed: " + e.getMessage(), e);
+                    // The model may have done the work and charged for it, so do not pay for the same wait again.
+                    if (e instanceof HttpTimeoutException && !(e instanceof HttpConnectTimeoutException)) throw last;
+                }
+                if (attempt == MAX_ATTEMPTS || retryAfter.compareTo(MAX_RETRY_AFTER) > 0) throw last;
+                Thread.sleep(Backoff.delay(attempt, retryBackoff, retryAfter, ThreadLocalRandom.current().nextDouble()));
             }
-            sleep(retryBackoff.multipliedBy(attempt));
+            throw last;
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new LlmException("Interrupted", e);
         }
-        throw last;
+    }
+
+    private void waitForRateLimit(Config.Provider provider) throws InterruptedException {
+        if (provider.requestsPerMinute() == 0) return;
+        RateLimiter limiter = limiters.computeIfAbsent(provider.name(), k -> new RateLimiter(provider.requestsPerMinute()));
+        Thread.sleep(Duration.ofNanos(limiter.reserve(System.nanoTime())));
     }
 
     @SuppressWarnings("unchecked")
@@ -171,15 +229,12 @@ public final class OpenAiCompatibleClient implements LlmClient {
         return new Result(text, toolCalls, assistant, provider.name(), Obj.str(json, "model", role.model()), in, out, cost);
     }
 
-    private static void sleep(Duration d) {
-        try {
-            Thread.sleep(d);
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-        }
-    }
-
     private static String truncate(String s) {
         return s.length() > 300 ? s.substring(0, 300) + "..." : s;
+    }
+
+    /** The model is busy, failing or paused. Another model may still answer, unlike a wrong key or a bad request. */
+    private static final class UnavailableException extends RuntimeException {
+        UnavailableException(String message, Throwable cause) { super(message, cause); }
     }
 }

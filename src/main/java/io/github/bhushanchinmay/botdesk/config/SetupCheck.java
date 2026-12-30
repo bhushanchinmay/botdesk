@@ -15,7 +15,7 @@ import java.util.Map;
 import java.util.function.UnaryOperator;
 
 /**
- * Checks every role before any task runs: is the key set, does the provider accept it,
+ * Checks every role and its fallback before any task runs: is the key set, does the provider accept it,
  * does the model exist, and can the engineer model call tools?
  * Uses only GET /models, so it costs nothing. Run with: ./scripts/run-local.sh --check
  */
@@ -37,7 +37,9 @@ public final class SetupCheck {
     public boolean run() {
         boolean ok = true;
         for (Config.Role role : config.roles().values()) {
-            for (String line : checkRole(role)) {
+            List<String> lines = checkRole(role, role.name());
+            if (role.fallback() != null) lines.addAll(checkRole(role.fallback(), role.name() + " fallback"));
+            for (String line : lines) {
                 out.println(line);
                 if (line.startsWith("FAIL")) ok = false;
             }
@@ -46,9 +48,9 @@ public final class SetupCheck {
         return ok;
     }
 
-    List<String> checkRole(Config.Role role) {
+    private List<String> checkRole(Config.Role role, String label) {
         List<String> lines = new ArrayList<>();
-        String who = role.name() + " (" + role.provider() + " / " + role.model() + ")";
+        String who = label + " (" + role.provider() + " / " + role.model() + ")";
         Config.Provider provider = config.provider(role.provider());
 
         if (role.model().endsWith(":batch")) {

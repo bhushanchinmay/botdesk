@@ -39,7 +39,7 @@ final class Fixtures {
 
     static Config config(Path dir, String baseUrl, double monthlyBudget) {
         Map<String, Config.Provider> providers = Map.of("stub",
-                new Config.Provider("stub", baseUrl, "STUB_KEY", Map.of("X-Test", "1"), Map.of()));
+                new Config.Provider("stub", baseUrl, "STUB_KEY", Map.of("X-Test", "1"), Map.of(), 0));
         Map<String, Config.Role> roles = Map.of(
                 "lead", new Config.Role("lead", "stub", "big-model", 10, 30),
                 "engineer", new Config.Role("engineer", "stub", "mid-model", 3, 15),
@@ -165,6 +165,7 @@ final class Fixtures {
                 Deque<Object[]> q = responses.get(ex.getRequestURI().getPath());
                 Object[] r = q == null || q.isEmpty() ? new Object[]{404, "not scripted"} : q.size() > 1 ? q.poll() : q.peek();
                 byte[] bytes = ((String) r[1]).getBytes();
+                if (r.length > 2) ex.getResponseHeaders().add("Retry-After", (String) r[2]);
                 ex.sendResponseHeaders((int) r[0], bytes.length);
                 ex.getResponseBody().write(bytes);
                 ex.close();
@@ -174,6 +175,11 @@ final class Fixtures {
 
         StubServer on(String path, int status, String body) {
             responses.computeIfAbsent(path, p -> new ArrayDeque<>()).add(new Object[]{status, body});
+            return this;
+        }
+
+        StubServer on(String path, int status, String body, String retryAfter) {
+            responses.computeIfAbsent(path, p -> new ArrayDeque<>()).add(new Object[]{status, body, retryAfter});
             return this;
         }
 
