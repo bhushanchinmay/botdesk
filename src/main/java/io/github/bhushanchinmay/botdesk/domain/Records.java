@@ -11,7 +11,7 @@ public final class Records {
 
     private Records() {}
 
-    /** One line in a task's timeline. actor: leader | worker | validator | you | system. */
+    /** One line in a task's timeline. actor: lead | engineer | reviewer | gates | release | you | system. */
     public record Event(long id, long taskId, Instant at, String actor, String kind, String detail) {
         public Map<String, Object> toMap() {
             return ordered("id", id, "taskId", taskId, "at", at.toString(), "actor", actor, "kind", kind, "detail", detail);

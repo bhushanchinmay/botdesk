@@ -1,5 +1,5 @@
 // botdesk settings. Copy to botdesk.json (git-ignored) and edit that copy.
-// botdesk settings. // comments are allowed. Unknown keys and out-of-range numbers stop startup
+// Comments that start with // are allowed. Unknown keys and out-of-range numbers stop startup
 // with a clear message, so a typo never silently falls back to a default.
 {
   // Dashboard address. Keep 127.0.0.1 and reach it through an SSH tunnel.
