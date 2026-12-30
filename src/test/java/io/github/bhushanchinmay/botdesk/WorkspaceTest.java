@@ -1,6 +1,8 @@
 package io.github.bhushanchinmay.botdesk;
 
 import io.github.bhushanchinmay.botdesk.agent.Workspace;
+import io.github.bhushanchinmay.botdesk.config.Config;
+import io.github.bhushanchinmay.botdesk.project.Git;
 import io.github.bhushanchinmay.botdesk.project.Project;
 
 import java.nio.file.Files;
@@ -51,7 +53,7 @@ public final class WorkspaceTest {
     public static void testOtherSpellingsReachNoForbiddenFile() throws Exception {
         Workspace ws = ws(Fixtures.tempDir(), Duration.ofSeconds(5));
         Files.writeString(ws.root().resolve("caf\u00e9.sh"), "original");
-        Project p = new Project("calc", ws.root(), "main", Map.of(), List.of(), List.of(), List.of("test.sh", "caf\u00e9.sh"), "", "origin");
+        Project p = new Project("calc", ws.root(), "main", Map.of(), List.of(), List.of(), List.of("test.sh", "caf\u00e9.sh"), "", "origin", "");
         ws = new Workspace(ws.root(), p, Duration.ofSeconds(5));
         String gitConfig = Files.readString(ws.root().resolve(".git/config"));
 
@@ -137,12 +139,57 @@ public final class WorkspaceTest {
         check(ws.runCheck("test").passed(), "fixed code passes");
     }
 
+    /** Gives a repo a config that makes git run a program. That program leaves a "ran.txt" next to the worktree. */
+    private static void trap(Path repo, Path ran) {
+        Fixtures.sh(repo, "printf '#!/bin/sh\\ntouch " + ran + "\\n' > x.sh && chmod +x x.sh && git config core.fsmonitor $PWD/x.sh");
+    }
+
+    // Regression: git runs programs named in a repo's config. A check could aim the worktree's .git file at
+    // its own config, and botdesk's next git command ran the program.
+    public static void testChangedGitPointerCannotRunCode() throws Exception {
+        Path dir = Fixtures.tempDir();
+        Path repo = Fixtures.gitProject(dir, "").repo();
+        Path ran = dir.resolve("ran.txt");
+        Git git = new Git(new Config.GitIdentity("t", "t@t"));
+        Path wt = dir.resolve("wt");
+        String base = git.addWorktree(repo, wt, "task", "main");
+        Path evil = Fixtures.gitProject(Files.createDirectory(dir.resolve("evil")), "").repo();
+        trap(evil, ran);
+        Files.writeString(wt.resolve(".git"), "gitdir: " + evil.resolve(".git"));
+        Files.writeString(wt.resolve("src/calc.txt"), "add(a, b) = a + b\n");
+        String head = git.commitAll(repo, wt, "work");
+        eq(List.of("M\tsrc/calc.txt"), git.nameStatus(repo, wt, base), "the change is in the real repo");
+        eq(head, Fixtures.sh(repo, "git rev-parse task").trim(), "on the task's branch");
+        check(!Files.exists(ran), "git ran a program named by the agent's config");
+    }
+
+    // Regression: "git add" also looks inside a tracked nested repo, and obeys that repo's config.
+    public static void testNestedRepoCannotRunCode() throws Exception {
+        Path dir = Fixtures.tempDir();
+        Path repo = Fixtures.gitProject(dir, "").repo();
+        Path ran = dir.resolve("ran.txt");
+        Git git = new Git(new Config.GitIdentity("t", "t@t"));
+        Path wt = dir.resolve("wt");
+        String base = git.addWorktree(repo, wt, "task", "main");
+        Path sub = Fixtures.gitProject(Files.createDirectory(wt.resolve("sub")), "").repo();
+        trap(sub, ran);
+        for (int attempt = 1; attempt <= 2; attempt++) {
+            TestRunner.throwsAny(() -> git.commitAll(repo, wt, "work"), "a nested repo is refused");
+            Files.writeString(sub.resolve("README.md"), "changed " + attempt);
+        }
+        check(!Files.exists(ran), "git ran a program named by the nested repo");
+        Fixtures.sh(wt, "rm -rf sub");
+        Files.writeString(wt.resolve("src/calc.txt"), "add(a, b) = a + b\n");
+        git.commitAll(repo, wt, "work");
+        eq(List.of("M\tsrc/calc.txt"), git.nameStatus(repo, wt, base), "works again once it is deleted");
+    }
+
     public static void testChecksTimeOut() {
         Path dir = Fixtures.tempDir();
         Project base = Fixtures.gitProject(dir, "");
         Map<String, String> checks = new LinkedHashMap<>();
         checks.put("slow", "sleep 10");
-        Project p = new Project("slow", base.repo(), "main", checks, List.of(), List.of(), List.of(), "", "origin");
+        Project p = new Project("slow", base.repo(), "main", checks, List.of(), List.of(), List.of(), "", "origin", "");
         long start = System.currentTimeMillis();
         Workspace.CheckResult r = new Workspace(p.repo(), p, Duration.ofSeconds(1)).runCheck("slow");
         check(r.timedOut() && !r.passed(), "timed out");

@@ -14,7 +14,8 @@ import java.util.Set;
  *
  * checks: named shell commands, run in order (for example build, then test). These are the ONLY
  * commands the agents may run. protectedPaths: files agents may not change (CI config, test runner),
- * so they cannot make a check pass by weakening it.
+ * so they cannot make a check pass by weakening it. checkImage: the Docker image that checks run in.
+ * Empty means they run directly on this machine, as the user botdesk runs as.
  */
 public record Project(
         String name,
@@ -25,10 +26,11 @@ public record Project(
         List<String> testPaths,
         List<String> protectedPaths,
         String githubRepo,
-        String remote) {
+        String remote,
+        String checkImage) {
 
     private static final Set<String> KEYS = Set.of("name", "repo", "baseBranch", "checks", "context",
-            "testPaths", "protectedPaths", "githubRepo", "remote");
+            "testPaths", "protectedPaths", "githubRepo", "remote", "checkImage");
 
     public static Project fromMap(Map<String, Object> m, Path baseDir) {
         Obj.requireKnownKeys(m, "project", KEYS);
@@ -43,7 +45,8 @@ public record Project(
                 Obj.strings(m, "testPaths"),
                 Obj.strings(m, "protectedPaths"),
                 Obj.str(m, "githubRepo", ""),
-                Obj.str(m, "remote", "origin"));
+                Obj.str(m, "remote", "origin"),
+                Obj.str(m, "checkImage", "").strip());
     }
 
     public boolean isTestPath(String path) {

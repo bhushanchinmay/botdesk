@@ -68,6 +68,8 @@ Each playbook is one JSON file in `playbooks/`. Add your own the same way.
 9. **Approval belongs to a commit.** If the branch moves after you approve, release refuses to ship it.
 10. **Never touches `main`.** Work happens on `botdesk/task-N`. Release opens a **draft** PR; a human merges.
 11. **Budget guard.** Calls stop before the monthly or per-task budget is crossed.
+12. **Checks in a container.** With `checkImage` set, each check runs with no network, no API keys and no files except its
+    worktree. Without it, checks run as you. See section 5.
 
 ## 4. Try the demo in 5 minutes
 
@@ -104,11 +106,23 @@ It detects Maven, Gradle, npm, Python or `build.sh`/`test.sh`, and writes `proje
   "testPaths": ["src/test/"],
   "protectedPaths": ["pom.xml", ".github/"],
   "githubRepo": "owner/my-service",
-  "remote": "origin"
+  "remote": "origin",
+  "checkImage": "eclipse-temurin:21-jdk"
 }
 ```
 
 **Review this file.** `checks` are the only commands agents may run. Restart botdesk to load it.
+
+**Run checks in a container (recommended).** Checks run code the agent wrote. `attach.sh` leaves `checkImage` empty, and
+then that code can do anything your user can: read your files and API keys, and use the network. Set `checkImage` to a
+Docker image to stop that. Things to know:
+
+- The image needs `bash` and everything the build uses. There is no network, so a Maven or npm project needs an image
+  that already holds its dependencies.
+- Run `docker pull` first. Otherwise the download counts against `checkTimeoutSeconds`.
+- `.git` is read-only and points to a folder the container cannot see, so a check that calls `git` fails.
+- Each check gets at most 2 GB of memory and 512 processes.
+- If Docker itself fails (exit code 125), the task stops and asks you. A check that exits with 125 looks the same.
 
 **Draft pull requests:** set `githubRepo`, then store a GitHub fine-grained token with access to that repo
 only (permissions: Contents read/write, Pull requests read/write) as `GITHUB_TOKEN`. Pushing uses your normal
@@ -191,7 +205,8 @@ Anything else goes to the lead, which can create tasks for you.
 
 ```bash
 ./build.sh          # builds botdesk.jar with plain javac
-./build.sh test     # 65 tests: real git repos, a scripted fake model; no network, no API cost
+./build.sh test     # 67 tests: real git repos, a scripted fake model; no network, no API cost
+BOTDESK_DOCKER_TESTS=1 ./build.sh test   # 5 more: hostile checks in real containers (needs Docker; GitHub runs these too)
 ```
 
 ## 9a. Token use: code first, models last
@@ -249,8 +264,10 @@ Design decisions are recorded in [docs/adr/](docs/adr/).
 
 ## 11. Known limits and next steps
 
-- **Sandboxing is process-level.** Checks run your project's own build and tests, which execute code the agent wrote.
-  On a VPS the service runs as a locked-down user. Next step: run each check inside a Docker container with no network.
+- **The container is optional.** Without `checkImage`, checks run code the agent wrote as the user botdesk runs as.
+  A container shares the machine's kernel, so it is a strong fence, not a separate computer. Not yet tried on the VPS setup,
+  where access to Docker would give the `botdesk` user the same power as root. Rootless Docker is the option to look at.
+- **A check can fill the disk.** Memory and processes are limited, but writes to the worktree are not.
 - **Search has a 3 second budget.** A model can pass any regex to `search`; a pathological one stops with a
   "too slow" message instead of hanging the orchestrator thread. Simple, but it is a time box, not a regex engine
   without backtracking.

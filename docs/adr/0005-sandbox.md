@@ -1,6 +1,6 @@
 # 5. Worktree per task, named checks only
 
-Status: accepted; containers are the next step
+Status: accepted; checks can run in containers since the last update below
 
 **Context.** Agents edit code and must prove it works, without access to anything else.
 
@@ -34,3 +34,24 @@ of its nearest existing folder plus the rest.
 
 Still open: a check could swap a folder for a link between the comparison and the write. One container per check is
 the answer to that too.
+
+## Update: one container per check
+
+Checks run code the agent wrote. Before this change, all six things I tried from inside a check worked: read a file
+outside, write one, read a model API key, use the network, leave a program running, and make botdesk's own `git` run code.
+
+A project can now set `checkImage`. Each check then gets a new container with no network, no extra rights and no
+environment from botdesk. Only the worktree is shared. Three details matter more than the container itself:
+
+- **botdesk's git never reads the worktree's `.git` file.** botdesk runs `git` after a check, and git runs programs that a
+  repo's config names. A check that aims `.git` at its own config could run code outside the container that way. A
+  read-only mount was my first answer. It locks one name, and on a Mac `.GIT` went straight past it. So `Git` now takes
+  the location from the attached repo, which no container can see. The mount stays as a second lock.
+- **A nested repo is refused.** `git add` looks inside a tracked repo and obeys its config too, even with a container, so
+  `Git.commitAll` stops before git gets there.
+- **A timeout removes the container by name.** Killing the `docker` command leaves its container running.
+
+Docker's own failures (exit 125) stop the task and ask you. The agent cannot repair Docker, so asking it wastes money.
+
+Optional, not the default: an image has to hold the project's tools and dependencies, and botdesk cannot guess that.
+The cost is that a project without `checkImage` is barely safer than before: the two git routes above are closed, but its checks can still do anything your user can.

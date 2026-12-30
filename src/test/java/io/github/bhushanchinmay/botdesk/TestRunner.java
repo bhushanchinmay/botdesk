@@ -3,6 +3,7 @@ package io.github.bhushanchinmay.botdesk;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
 import java.util.List;
@@ -14,9 +15,11 @@ import java.util.List;
 public final class TestRunner {
 
     public static void main(String[] args) throws Exception {
-        List<Class<?>> suites = List.of(JsonTest.class, TaskStateTest.class, WorkspaceTest.class, GatesTest.class,
+        List<Class<?>> suites = new ArrayList<>(List.of(JsonTest.class, TaskStateTest.class, WorkspaceTest.class, GatesTest.class,
                 OpenAiClientTest.class, PipelineTest.class, ChatServiceTest.class, SetupCheckTest.class, AgentTest.class,
-                ConfigTest.class, ModelOutageTest.class);
+                ConfigTest.class, ModelOutageTest.class));
+        boolean docker = "1".equals(System.getenv("BOTDESK_DOCKER_TESTS"));
+        if (docker) suites.add(ContainerCheckTest.class);
         int passed = 0;
         int failed = 0;
         for (Class<?> suite : suites) {
@@ -35,7 +38,8 @@ public final class TestRunner {
                 }
             }
         }
-        System.out.println("\n" + passed + " passed, " + failed + " failed");
+        System.out.println("\n" + passed + " passed, " + failed + " failed"
+                + (docker ? "" : " (ContainerCheckTest not run: it needs Docker and BOTDESK_DOCKER_TESTS=1)"));
         if (failed > 0) System.exit(1);
     }
 

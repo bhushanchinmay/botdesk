@@ -9,6 +9,7 @@ import io.github.bhushanchinmay.botdesk.quality.Gate;
 import io.github.bhushanchinmay.botdesk.quality.GateInput;
 import io.github.bhushanchinmay.botdesk.quality.QualityGates;
 
+import java.nio.file.Path;
 import java.util.List;
 
 import static io.github.bhushanchinmay.botdesk.TestRunner.check;
@@ -48,9 +49,12 @@ public final class GatesTest {
     // or a protected file away therefore looked harmless.
     public static void testMovingAFileAwayCountsAsDeletingIt() {
         Project p = Fixtures.gitProject(Fixtures.tempDir(), "");
-        Fixtures.sh(p.repo(), "git mv tests/existing_test.txt notes.txt && git mv test.sh old.txt && echo new > tests/add_test.txt"
+        Git git = new Git(new Config.GitIdentity("t", "t@t"));
+        Path wt = p.repo().resolveSibling("wt");
+        String base = git.addWorktree(p.repo(), wt, "task", "main");
+        Fixtures.sh(wt, "git mv tests/existing_test.txt notes.txt && git mv test.sh old.txt && echo new > tests/add_test.txt"
                 + " && git add -A && git -c user.name=t -c user.email=t@t commit -q -m move");
-        List<String> changes = new Git(new Config.GitIdentity("t", "t@t")).nameStatus(p.repo(), "HEAD~1");
+        List<String> changes = git.nameStatus(p.repo(), wt, base);
         List<String> problems = GATES.check(GateInput.fromNameStatus(p, BUGFIX, changes, "", GREEN));
         check(problems.stream().anyMatch(s -> s.contains("deleted: tests/existing_test.txt")), "moved test is caught: " + problems);
         check(problems.stream().anyMatch(s -> s.contains("Protected file changed: test.sh")), "moved test runner is caught: " + problems);

@@ -75,15 +75,15 @@ public final class BuildStage implements Stage {
         s.store().addEvent(task.id(), "engineer", "finished",
                 outcome.steps() + " steps: " + StageSupport.firstLine(outcome.summary()));
 
-        String head = s.git().commitAll(wt, "botdesk #" + task.id() + ": " + task.title()
+        String head = s.git().commitAll(project.repo(), wt, "botdesk #" + task.id() + ": " + task.title()
                 + " (v" + (task.outputVersion() + 1) + ")\n\n" + outcome.summary());
         task.newOutput(head);
         s.store().save(task);
 
         // Never trust "tests pass" from the agent: re-run every check here.
         List<Workspace.CheckResult> checks = ws.runAllChecks();
-        List<String> changes = s.git().nameStatus(wt, task.baseCommit());
-        String diff = s.git().diff(wt, task.baseCommit());
+        List<String> changes = s.git().nameStatus(project.repo(), wt, task.baseCommit());
+        String diff = s.git().diff(project.repo(), wt, task.baseCommit());
         List<String> problems = new ArrayList<>(s.gates().check(GateInput.fromNameStatus(project, playbook, changes, diff, checks)));
         if (!outcome.finished()) problems.add("The engineer hit the step limit before finishing.");
 
