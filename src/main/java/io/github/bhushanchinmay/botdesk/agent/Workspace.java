@@ -177,7 +177,8 @@ public final class Workspace {
 
     private Path checkWritable(String path) {
         Path p = resolve(path);
-        if (project.protectedPaths().stream().anyMatch(x -> p.startsWith(realPath(x)))) {
+        // The name rule covers a protected file that does not exist yet, so has no real path to compare.
+        if (project.isProtected(rel(p)) || project.protectedPaths().stream().anyMatch(x -> p.startsWith(realPath(x)))) {
             throw new SecurityException(rel(p) + " is protected and cannot be changed");
         }
         return p;

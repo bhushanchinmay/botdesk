@@ -54,8 +54,12 @@ public record Project(
                 || path.matches("(?i).*(test|spec)[^/]*\\.[a-z]+$");
     }
 
+    /** Ignores case: on a normal Mac disk, a new "BUILD.SH" is the file that "build.sh" opens. */
     public boolean isProtected(String path) {
-        return protectedPaths.stream().anyMatch(p -> path.equals(p) || path.startsWith(p.endsWith("/") ? p : p + "/"));
+        return protectedPaths.stream().anyMatch(p -> {
+            String folder = p.endsWith("/") ? p : p + "/";
+            return path.equalsIgnoreCase(p) || path.regionMatches(true, 0, folder, 0, folder.length());
+        });
     }
 
     public boolean hasGithub() { return githubRepo != null && !githubRepo.isBlank(); }
