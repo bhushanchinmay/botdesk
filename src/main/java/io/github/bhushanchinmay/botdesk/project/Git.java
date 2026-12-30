@@ -40,10 +40,25 @@ public final class Git {
 
     /** Commits every change in the worktree. Returns the new HEAD SHA, or the old HEAD if nothing changed. */
     public String commitAll(Path worktree, String message) {
+        refuseNestedRepos(worktree); // one that was already tracked, such as a submodule
         run(worktree, "add", "-A");
+        refuseNestedRepos(worktree); // one this add just picked up
         boolean nothingStaged = runAllowFail(worktree, "diff", "--cached", "--quiet").exitCode == 0;
         if (!nothingStaged) run(worktree, "commit", "-q", "-m", message);
         return head(worktree);
+    }
+
+    /**
+     * git looks inside a tracked nested repo on every later "add", and runs programs its config names.
+     * A check could create one to run code as botdesk, so stop before git gets that far.
+     */
+    private void refuseNestedRepos(Path worktree) {
+        for (String entry : run(worktree, "ls-files", "--stage", "-z").split("\0")) {
+            String path = entry.substring(entry.indexOf('\t') + 1);
+            if (entry.startsWith("160000 ") && Files.exists(worktree.resolve(path).resolve(".git"))) {
+                throw new IllegalStateException("There is a git repo inside the worktree: " + path + ". Delete it, then retry.");
+            }
+        }
     }
 
     public String head(Path worktree) { return run(worktree, "rev-parse", "HEAD").trim(); }

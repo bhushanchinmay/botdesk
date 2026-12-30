@@ -1,6 +1,8 @@
 package io.github.bhushanchinmay.botdesk;
 
 import io.github.bhushanchinmay.botdesk.agent.Workspace;
+import io.github.bhushanchinmay.botdesk.config.Config;
+import io.github.bhushanchinmay.botdesk.project.Git;
 import io.github.bhushanchinmay.botdesk.project.Project;
 
 import java.nio.file.Files;
@@ -51,7 +53,7 @@ public final class WorkspaceTest {
     public static void testOtherSpellingsReachNoForbiddenFile() throws Exception {
         Workspace ws = ws(Fixtures.tempDir(), Duration.ofSeconds(5));
         Files.writeString(ws.root().resolve("caf\u00e9.sh"), "original");
-        Project p = new Project("calc", ws.root(), "main", Map.of(), List.of(), List.of(), List.of("test.sh", "caf\u00e9.sh"), "", "origin");
+        Project p = new Project("calc", ws.root(), "main", Map.of(), List.of(), List.of(), List.of("test.sh", "caf\u00e9.sh"), "", "origin", "");
         ws = new Workspace(ws.root(), p, Duration.ofSeconds(5));
         String gitConfig = Files.readString(ws.root().resolve(".git/config"));
 
@@ -137,12 +139,31 @@ public final class WorkspaceTest {
         check(ws.runCheck("test").passed(), "fixed code passes");
     }
 
+    // Regression: "git add" looks inside a tracked nested repo and runs the program its config names.
+    public static void testNestedRepoCannotRunCode() throws Exception {
+        Path dir = Fixtures.tempDir();
+        Path root = Fixtures.gitProject(dir, "").repo();
+        Path sub = Fixtures.gitProject(Files.createDirectory(root.resolve("sub")), "").repo();
+        Path ran = dir.resolve("ran.txt");
+        Fixtures.sh(sub, "printf '#!/bin/sh\\ntouch " + ran + "\\n' > x.sh && chmod +x x.sh && git config core.fsmonitor $PWD/x.sh");
+        Git git = new Git(new Config.GitIdentity("t", "t@t"));
+        for (int attempt = 1; attempt <= 2; attempt++) {
+            TestRunner.throwsAny(() -> git.commitAll(root, "work"), "a nested repo is refused");
+            Files.writeString(sub.resolve("README.md"), "changed " + attempt);
+        }
+        check(!Files.exists(ran), "git ran a program named by the nested repo");
+        Fixtures.sh(root, "rm -rf sub");
+        Files.writeString(root.resolve("src/calc.txt"), "add(a, b) = a + b\n");
+        git.commitAll(root, "work");
+        eq(List.of("M\tsrc/calc.txt"), git.nameStatus(root, "HEAD~1"), "works again once it is deleted");
+    }
+
     public static void testChecksTimeOut() {
         Path dir = Fixtures.tempDir();
         Project base = Fixtures.gitProject(dir, "");
         Map<String, String> checks = new LinkedHashMap<>();
         checks.put("slow", "sleep 10");
-        Project p = new Project("slow", base.repo(), "main", checks, List.of(), List.of(), List.of(), "", "origin");
+        Project p = new Project("slow", base.repo(), "main", checks, List.of(), List.of(), List.of(), "", "origin", "");
         long start = System.currentTimeMillis();
         Workspace.CheckResult r = new Workspace(p.repo(), p, Duration.ofSeconds(1)).runCheck("slow");
         check(r.timedOut() && !r.passed(), "timed out");

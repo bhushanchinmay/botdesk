@@ -71,7 +71,7 @@ final class Fixtures {
         checks.put("build", "test -f src/calc.txt");
         checks.put("test", "bash test.sh");
         return new Project("calc", repo, "main", checks, List.of("README.md"), List.of("tests/"),
-                List.of("test.sh"), githubRepo, "origin");
+                List.of("test.sh"), githubRepo, "origin", "");
     }
 
     static Registry registry(Project project) {

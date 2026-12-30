@@ -12,6 +12,7 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 import java.util.regex.Pattern;
 import java.util.regex.PatternSyntaxException;
@@ -25,6 +26,7 @@ import java.util.stream.Stream;
  *  2. Protected paths (CI config, test runners) can be read but never written.
  *  3. The only commands are the project's named checks. There is no free-form shell.
  *  4. Every command has a timeout; every output is capped.
+ *  5. With a checkImage, each check runs in its own container: no network, no other files, no API keys.
  */
 public final class Workspace {
 
@@ -33,6 +35,9 @@ public final class Workspace {
     private static final int MAX_LIST = 400;
     private static final int MAX_HITS = 60;
     private static final Duration SEARCH_BUDGET = Duration.ofSeconds(3);
+    private static final String CHECK_MEMORY = "2g"; // a Maven build wants 1 to 2 GB
+    private static final String CHECK_PROCESSES = "512";
+    private static final int DOCKER_FAILED = 125;
     private static final Pattern ANSI = Pattern.compile("\u001B\\[[0-9;?]*[A-Za-z]");
 
     private final Path root;
@@ -177,23 +182,33 @@ public final class Workspace {
 
     public List<String> checkNames() { return List.copyOf(project.checks().keySet()); }
 
-    // TODO: run each check in a container with no network (docker run --network none). Checks execute
-    //  code the agent wrote; today the only isolation is the OS user botdesk runs as.
+    /**
+     * Checks execute code the agent wrote. With a checkImage they run in a container that sees only this
+     * worktree. Without one, they can do anything the user botdesk runs as can do.
+     */
     public CheckResult runCheck(String name) {
         String command = project.checks().get(name);
         if (command == null) {
             return new CheckResult(name, -1, false, "Unknown check '" + name + "'. Available: " + checkNames());
         }
+        String container = project.checkImage().isEmpty() ? null : "botdesk-check-" + UUID.randomUUID();
         try {
             Path log = Files.createTempFile("botdesk-check", ".log");
-            Process p = new ProcessBuilder("bash", "-c", command).directory(root.toFile())
-                    .redirectErrorStream(true).redirectOutput(log.toFile()).start();
-            boolean done = p.waitFor(checkTimeout.toSeconds(), TimeUnit.SECONDS);
-            if (!done) p.descendants().forEach(ProcessHandle::destroyForcibly);
-            if (!done) p.destroyForcibly();
+            Process p = new ProcessBuilder(container == null ? List.of("bash", "-c", command) : inContainer(container, command))
+                    .directory(root.toFile()).redirectErrorStream(true).redirectOutput(log.toFile()).start();
+            boolean done = false;
+            try {
+                done = p.waitFor(checkTimeout.toSeconds(), TimeUnit.SECONDS);
+            } finally {
+                if (!done) stop(p, container);
+            }
             // Build tools colour their output; the escape codes are tokens with no meaning to a model.
             String output = tail(ANSI.matcher(Files.readString(log, StandardCharsets.UTF_8)).replaceAll(""));
             Files.deleteIfExists(log);
+            // 125 is Docker's own failure, not a failed check. The agent cannot fix it, so do not ask it to.
+            if (container != null && done && p.exitValue() == DOCKER_FAILED) {
+                throw new IllegalStateException("Docker could not run check '" + name + "': " + output.strip());
+            }
             return new CheckResult(name, done ? p.exitValue() : -1, !done, output);
         } catch (IOException e) {
             return new CheckResult(name, -1, false, "Could not run: " + e.getMessage());
@@ -201,6 +216,29 @@ public final class Workspace {
             Thread.currentThread().interrupt();
             return new CheckResult(name, -1, false, "Interrupted");
         }
+    }
+
+    private List<String> inContainer(String container, String command) throws IOException {
+        return List.of("docker", "run", "--rm", "--init", "--name", container,
+                "--network", "none", "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
+                "--memory", CHECK_MEMORY, "--pids-limit", CHECK_PROCESSES,
+                // Same user as the worktree's owner, so files the check writes stay ours and it is not root.
+                "--user", Files.getAttribute(root, "unix:uid") + ":" + Files.getAttribute(root, "unix:gid"),
+                "--env", "HOME=/tmp",
+                "--mount", "type=bind,source=" + root + ",target=/work",
+                // botdesk runs git here after the check. A changed .git could make that git run the agent's code.
+                "--mount", "type=bind,source=" + root.resolve(".git") + ",target=/work/.git,readonly",
+                "--workdir", "/work", "--entrypoint", "bash", project.checkImage(), "-c", command);
+    }
+
+    /** Killing the docker command does not stop its container, so remove that by name. */
+    private static void stop(Process p, String container) throws IOException, InterruptedException {
+        p.descendants().forEach(ProcessHandle::destroyForcibly);
+        p.destroyForcibly();
+        if (container == null) return;
+        p.waitFor();
+        new ProcessBuilder("docker", "rm", "--force", container).redirectErrorStream(true)
+                .redirectOutput(ProcessBuilder.Redirect.DISCARD).start().waitFor(30, TimeUnit.SECONDS);
     }
 
     public List<CheckResult> runAllChecks() {

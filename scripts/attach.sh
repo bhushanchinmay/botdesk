@@ -40,9 +40,11 @@ cat > "projects/$NAME.json" <<EOF
   "testPaths": [$TESTS],
   "protectedPaths": [$PROTECT],
   "githubRepo": "$GITHUB",
-  "remote": "origin"
+  "remote": "origin",
+  "checkImage": ""
 }
 EOF
 echo "Attached $NAME -> projects/$NAME.json"
 cat "projects/$NAME.json"
+echo "Checks run as your own user. Set checkImage to a Docker image to isolate them (README, section 5)."
 echo "Restart botdesk to load it."

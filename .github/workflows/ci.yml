@@ -26,4 +26,6 @@ jobs:
           java-version: '21'
 
       - name: Build and run all tests
+        env:
+          BOTDESK_DOCKER_TESTS: "1"
         run: ./build.sh test
