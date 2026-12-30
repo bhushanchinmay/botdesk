@@ -7,6 +7,7 @@ import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -57,27 +58,28 @@ public final class Workspace {
     // ---------- rule 1: path confinement ----------
 
     Path resolve(String relative) {
-        if (relative == null || relative.isBlank()) relative = ".";
-        Path p = root.resolve(relative).normalize();
+        Path p = realPath(relative == null || relative.isBlank() ? "." : relative);
         if (!p.startsWith(root)) throw new SecurityException("Path is outside the workspace: " + relative);
-        Path rel = root.relativize(p);
-        if (!rel.toString().isEmpty() && (rel.getName(0).toString().equals(".git"))) {
-            throw new SecurityException("The .git folder is off limits");
-        }
+        if (p.startsWith(realPath(".git"))) throw new SecurityException("The .git folder is off limits");
+        return p;
+    }
+
+    /**
+     * Where a path really leads. One file can have many names: links, other capitals on a Mac, other
+     * Unicode forms. So every rule compares real paths, never the text the agent sent.
+     * For a new file, this is the real path of its nearest existing folder plus the rest.
+     */
+    private Path realPath(String relative) {
+        Path p = root.resolve(relative).normalize();
+        Path existing = p;
+        while (!Files.exists(existing, LinkOption.NOFOLLOW_LINKS)) existing = existing.getParent();
         try {
-            if (Files.exists(p) && !p.toRealPath().startsWith(root)) {
-                throw new SecurityException("Path escapes the workspace through a link: " + relative);
-            }
-            // For a new file, its folder must not be a link that leads outside. Skip this for the
-            // root itself: the root's own parent is always outside the root.
-            Path parent = p.equals(root) ? null : p.getParent();
-            if (parent != null && Files.exists(parent) && !parent.toRealPath().startsWith(root)) {
-                throw new SecurityException("Path escapes the workspace through a link: " + relative);
-            }
+            return existing.toRealPath().resolve(existing.relativize(p));
+        } catch (NoSuchFileException e) {
+            throw new SecurityException("Path goes through a broken link: " + relative);
         } catch (IOException e) {
             throw new UncheckedIOException(e);
         }
-        return p;
     }
 
     private String rel(Path p) { return root.relativize(p).toString().replace('\\', '/'); }
@@ -165,7 +167,9 @@ public final class Workspace {
 
     private Path checkWritable(String path) {
         Path p = resolve(path);
-        if (project.isProtected(rel(p))) throw new SecurityException(rel(p) + " is protected and cannot be changed");
+        if (project.protectedPaths().stream().anyMatch(x -> p.startsWith(realPath(x)))) {
+            throw new SecurityException(rel(p) + " is protected and cannot be changed");
+        }
         return p;
     }
 
