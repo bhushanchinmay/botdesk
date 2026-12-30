@@ -1,9 +1,12 @@
 package io.github.bhushanchinmay.botdesk;
 
+import io.github.bhushanchinmay.botdesk.agent.CodingEngine;
+import io.github.bhushanchinmay.botdesk.agent.ToolLoopAgent;
 import io.github.bhushanchinmay.botdesk.agent.Workspace;
 import io.github.bhushanchinmay.botdesk.config.Config;
 import io.github.bhushanchinmay.botdesk.project.Git;
 import io.github.bhushanchinmay.botdesk.project.Project;
+import io.github.bhushanchinmay.botdesk.store.JsonFileStore;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -13,7 +16,6 @@ import java.util.Map;
 
 import static io.github.bhushanchinmay.botdesk.TestRunner.check;
 import static io.github.bhushanchinmay.botdesk.TestRunner.eq;
-import static io.github.bhushanchinmay.botdesk.TestRunner.throwsAny;
 
 /** Runs hostile checks in real containers. Needs Docker, so it only runs with BOTDESK_DOCKER_TESTS=1. */
 public final class ContainerCheckTest {
@@ -71,9 +73,8 @@ public final class ContainerCheckTest {
         check(!Files.exists(wt.resolve("late.txt")), "nothing ran on after the check ended");
     }
 
-    // botdesk runs git in the worktree after a check. Git runs programs named in a repo's config, so a check
-    // that controls that config could run code outside the container.
-    public static void testCheckCannotMakeGitRunItsCode() throws Exception {
+    // The mount locks the exact name only. WorkspaceTest.testChangedGitPointerCannotRunCode covers a changed file.
+    public static void testGitFileIsReadOnly() throws Exception {
         Path wt = worktree();
         String pointer = Files.readString(wt.resolve(".git"));
         refused(wt, "changing .git", "echo 'gitdir: evil' > .git");
@@ -82,8 +83,19 @@ public final class ContainerCheckTest {
         eq(pointer, Files.readString(wt.resolve(".git")), "pointer is unchanged");
     }
 
-    public static void testDockerProblemIsNotAFailedCheck() throws Exception {
+    // The agent's tools turn errors into text for the model. This one must stop the task instead.
+    public static void testDockerProblemStopsTheAgent() throws Exception {
         Path wt = worktree();
-        throwsAny(() -> run(wt, "Not A Valid Image", 60, "true"), "a Docker error stops the task");
+        Project p = new Project("p", wt, "main", Map.of("c", "true"), List.of(), List.of(), List.of(), "", "origin", "Not A Valid Image");
+        Fixtures.FakeLlm llm = new Fixtures.FakeLlm().tools("engineer", Fixtures.FakeLlm.call("run_check", "name", "c"))
+                .tools("engineer", Fixtures.FakeLlm.call("finish", "summary", "done"));
+        Workspace ws = new Workspace(wt, p, Duration.ofSeconds(60));
+        try {
+            new ToolLoopAgent(llm, new JsonFileStore(wt.resolveSibling("data")))
+                    .run(new CodingEngine.Job(1, "engineer", "rules", "task", ws, 5));
+            throw new AssertionError("a Docker error should stop the agent");
+        } catch (Workspace.DockerFailure expected) {
+            eq(1, llm.calls("engineer"), "no more paid model calls");
+        }
     }
 }

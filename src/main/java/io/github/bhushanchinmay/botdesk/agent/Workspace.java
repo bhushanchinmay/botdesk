@@ -48,6 +48,11 @@ public final class Workspace {
         public boolean passed() { return exitCode == 0 && !timedOut; }
     }
 
+    /** Docker itself failed. Stops the task, because neither the agent nor a retry by it can fix that. */
+    public static final class DockerFailure extends RuntimeException {
+        DockerFailure(String message) { super(message); }
+    }
+
     public Workspace(Path root, Project project, Duration checkTimeout) {
         try {
             this.root = root.toRealPath();
@@ -205,9 +210,9 @@ public final class Workspace {
             // Build tools colour their output; the escape codes are tokens with no meaning to a model.
             String output = tail(ANSI.matcher(Files.readString(log, StandardCharsets.UTF_8)).replaceAll(""));
             Files.deleteIfExists(log);
-            // 125 is Docker's own failure, not a failed check. The agent cannot fix it, so do not ask it to.
+            // 125 is Docker's own failure, not a failed check.
             if (container != null && done && p.exitValue() == DOCKER_FAILED) {
-                throw new IllegalStateException("Docker could not run check '" + name + "': " + output.strip());
+                throw new DockerFailure("Docker could not run check '" + name + "': " + output.strip());
             }
             return new CheckResult(name, done ? p.exitValue() : -1, !done, output);
         } catch (IOException e) {
@@ -226,7 +231,7 @@ public final class Workspace {
                 "--user", Files.getAttribute(root, "unix:uid") + ":" + Files.getAttribute(root, "unix:gid"),
                 "--env", "HOME=/tmp",
                 "--mount", "type=bind,source=" + root + ",target=/work",
-                // botdesk runs git here after the check. A changed .git could make that git run the agent's code.
+                // Second lock only: on a Mac disk ".GIT" gets past it. Git.gitDir is what makes this file harmless.
                 "--mount", "type=bind,source=" + root.resolve(".git") + ",target=/work/.git,readonly",
                 "--workdir", "/work", "--entrypoint", "bash", project.checkImage(), "-c", command);
     }

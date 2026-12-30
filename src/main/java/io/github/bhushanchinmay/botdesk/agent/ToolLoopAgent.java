@@ -88,6 +88,8 @@ public final class ToolLoopAgent implements CodingEngine {
         if (tool == null) return "Unknown tool: " + name + ". Available: " + tools.names();
         try {
             return tool.execute(args, ws);
+        } catch (Workspace.DockerFailure e) {
+            throw e;
         } catch (SecurityException e) {
             return "REFUSED: " + e.getMessage();
         } catch (Exception e) {

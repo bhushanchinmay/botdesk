@@ -29,7 +29,7 @@ public final class ReleaseStage implements Stage {
     public void run(Task task, Project project, Playbook playbook) {
         PipelineServices s = support.services();
         Path wt = support.worktree(task);
-        String head = s.git().head(wt);
+        String head = s.git().head(project.repo(), wt);
         if (!head.equals(task.approvedCommit())) {
             throw new IllegalStateException("Branch moved after approval (approved " + StageSupport.shortSha(task.approvedCommit())
                     + ", now " + StageSupport.shortSha(head) + "). Not releasing.");
@@ -37,7 +37,7 @@ public final class ReleaseStage implements Stage {
         if (head.equals(task.baseCommit())) {
             s.store().addEvent(task.id(), "release", "report", "No code change; report kept on the task page.");
         } else if (project.hasGithub() && s.github().configured()) {
-            s.git().push(wt, project.remote(), task.branch());
+            s.git().push(project.repo(), wt, project.remote(), task.branch());
             // TODO: look up an open PR for this branch before creating one. Today a retry after
             //  "PR created, then crash before saving its URL" asks GitHub for a second PR and fails.
             String url = s.github().openDraftPullRequest(project.githubRepo(), task.branch(), project.baseBranch(),

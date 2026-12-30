@@ -3,6 +3,7 @@ package io.github.bhushanchinmay.botdesk.project;
 import io.github.bhushanchinmay.botdesk.config.Config;
 
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -12,11 +13,15 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
+import java.util.stream.Stream;
 
 /**
  * Thin wrapper over the git command line. Each task gets its own worktree: a separate folder
  * on its own branch that shares the repo's history. Tasks never touch the main checkout or
  * each other, and nothing here ever writes to the base branch.
+ *
+ * <p>Commands on a worktree also take its repo, and never read the worktree's own ".git" file. A check can
+ * change that file, and git runs programs named in the config it points to.
  */
 public final class Git {
 
@@ -39,21 +44,21 @@ public final class Git {
     }
 
     /** Commits every change in the worktree. Returns the new HEAD SHA, or the old HEAD if nothing changed. */
-    public String commitAll(Path worktree, String message) {
-        refuseNestedRepos(worktree); // one that was already tracked, such as a submodule
-        run(worktree, "add", "-A");
-        refuseNestedRepos(worktree); // one this add just picked up
-        boolean nothingStaged = runAllowFail(worktree, "diff", "--cached", "--quiet").exitCode == 0;
-        if (!nothingStaged) run(worktree, "commit", "-q", "-m", message);
-        return head(worktree);
+    public String commitAll(Path repo, Path worktree, String message) {
+        refuseNestedRepos(repo, worktree); // one that was already tracked, such as a submodule
+        inWorktree(repo, worktree, "add", "-A");
+        refuseNestedRepos(repo, worktree); // one this add just picked up
+        boolean nothingStaged = runAllowFail(worktree, at(repo, worktree, "diff", "--cached", "--quiet")).exitCode == 0;
+        if (!nothingStaged) inWorktree(repo, worktree, "commit", "-q", "-m", message);
+        return head(repo, worktree);
     }
 
     /**
      * git looks inside a tracked nested repo on every later "add", and runs programs its config names.
      * A check could create one to run code as botdesk, so stop before git gets that far.
      */
-    private void refuseNestedRepos(Path worktree) {
-        for (String entry : run(worktree, "ls-files", "--stage", "-z").split("\0")) {
+    private void refuseNestedRepos(Path repo, Path worktree) {
+        for (String entry : inWorktree(repo, worktree, "ls-files", "--stage", "-z").split("\0")) {
             String path = entry.substring(entry.indexOf('\t') + 1);
             if (entry.startsWith("160000 ") && Files.exists(worktree.resolve(path).resolve(".git"))) {
                 throw new IllegalStateException("There is a git repo inside the worktree: " + path + ". Delete it, then retry.");
@@ -61,18 +66,42 @@ public final class Git {
         }
     }
 
-    public String head(Path worktree) { return run(worktree, "rev-parse", "HEAD").trim(); }
+    public String head(Path repo, Path worktree) { return inWorktree(repo, worktree, "rev-parse", "HEAD").trim(); }
 
-    public String diff(Path worktree, String base) { return run(worktree, "diff", base + "..HEAD"); }
+    public String diff(Path repo, Path worktree, String base) { return inWorktree(repo, worktree, "diff", base + "..HEAD"); }
 
     /** Lines like "M\tsrc/Cart.java" or "D\ttests/CartTest.java". A rename is a D plus an A, so the gates see both names. */
-    public List<String> nameStatus(Path worktree, String base) {
-        String out = run(worktree, "diff", "--name-status", "--no-renames", base + "..HEAD").trim();
+    public List<String> nameStatus(Path repo, Path worktree, String base) {
+        String out = inWorktree(repo, worktree, "diff", "--name-status", "--no-renames", base + "..HEAD").trim();
         return out.isEmpty() ? List.of() : Arrays.asList(out.split("\n"));
     }
 
-    public void push(Path worktree, String remote, String branch) {
-        run(worktree, "push", "-u", remote, branch);
+    public void push(Path repo, Path worktree, String remote, String branch) {
+        inWorktree(repo, worktree, "push", "-u", remote, branch);
+    }
+
+    private String inWorktree(Path repo, Path worktree, String... args) { return run(worktree, at(repo, worktree, args)); }
+
+    /** Tells git where the worktree's data is, taken from the repo. */
+    private String[] at(Path repo, Path worktree, String... args) {
+        List<String> all = new ArrayList<>(List.of("--git-dir=" + gitDir(repo, worktree), "--work-tree=" + worktree.toAbsolutePath()));
+        all.addAll(List.of(args));
+        return all.toArray(String[]::new);
+    }
+
+    /** The repo keeps one folder per worktree. Its "gitdir" file says which worktree it belongs to. */
+    private Path gitDir(Path repo, Path worktree) {
+        Path all = repo.resolve(run(repo, "rev-parse", "--git-common-dir").trim()).resolve("worktrees");
+        try (Stream<Path> dirs = Files.list(all)) {
+            Path real = worktree.toRealPath();
+            for (Path dir : dirs.toList()) {
+                Path owner = dir.resolve(Files.readString(dir.resolve("gitdir")).trim()).normalize().getParent();
+                if (Files.exists(owner) && owner.toRealPath().equals(real)) return dir.toRealPath();
+            }
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+        throw new IllegalStateException(worktree + " is not a worktree of " + repo);
     }
 
     // ---------- process plumbing ----------

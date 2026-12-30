@@ -122,6 +122,7 @@ Docker image to stop that. Things to know:
 - Run `docker pull` first. Otherwise the download counts against `checkTimeoutSeconds`.
 - `.git` is read-only and points to a folder the container cannot see, so a check that calls `git` fails.
 - Each check gets at most 2 GB of memory and 512 processes.
+- If Docker itself fails (exit code 125), the task stops and asks you. A check that exits with 125 looks the same.
 
 **Draft pull requests:** set `githubRepo`, then store a GitHub fine-grained token with access to that repo
 only (permissions: Contents read/write, Pull requests read/write) as `GITHUB_TOKEN`. Pushing uses your normal
@@ -204,7 +205,7 @@ Anything else goes to the lead, which can create tasks for you.
 
 ```bash
 ./build.sh          # builds botdesk.jar with plain javac
-./build.sh test     # 66 tests: real git repos, a scripted fake model; no network, no API cost
+./build.sh test     # 67 tests: real git repos, a scripted fake model; no network, no API cost
 BOTDESK_DOCKER_TESTS=1 ./build.sh test   # 5 more: hostile checks in real containers (needs Docker; GitHub runs these too)
 ```
 

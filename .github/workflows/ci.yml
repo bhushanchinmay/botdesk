@@ -25,6 +25,9 @@ jobs:
           distribution: temurin
           java-version: '21'
 
+      - name: Get the image the container tests use
+        run: docker pull -q bash:5.2
+
       - name: Build and run all tests
         env:
           BOTDESK_DOCKER_TESTS: "1"
