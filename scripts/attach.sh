@@ -20,7 +20,7 @@ elif [[ -f "$REPO/package.json" ]];     then BUILD="npm run build --if-present";
 elif [[ -f "$REPO/pyproject.toml" || -f "$REPO/requirements.txt" ]]; then
                                              BUILD="python3 -m compileall -q .";   TEST="python3 -m pytest -q"; TESTS='"tests/", "test/"'; PROTECT='"pyproject.toml", "setup.cfg", "pytest.ini", "tox.ini", "conftest.py", ".github/"'
 elif [[ -f "$REPO/test.sh" ]];          then BUILD="./build.sh";                   TEST="./test.sh";         TESTS='"tests/"'; PROTECT='"build.sh", "test.sh", ".github/"'
-else echo "Could not detect a build tool. Write projects/$NAME.json by hand (see projects/shop-cart.json)."; exit 1
+else echo "Could not detect a build tool. Write projects/$NAME.json by hand (see the example in README section 5)."; exit 1
 fi
 
 CONTEXT=""

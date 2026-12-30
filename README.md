@@ -57,7 +57,8 @@ Each playbook is one JSON file in `playbooks/`. Add your own the same way.
 
 ## 3. Safety rules (all enforced in code, not prompts)
 
-1. **Plan before code.** Nothing is written until you approve the lead's plan.
+1. **Plan before code.** For tasks you create, nothing is written until you approve the lead's plan. Scheduled
+   routines skip the plan and this approval: you approved the routine once, in `botdesk.json`.
 2. **Sandboxed files.** Agents can only touch files inside their task's worktree: no `../`, no symlink escapes, no `.git`.
 3. **No free-form shell.** The only commands an agent can run are the project's named checks (for example `build`, `test`).
 4. **Protected paths.** Test runners and CI config are read-only, so an agent cannot "fix" a test by weakening it.
@@ -67,7 +68,8 @@ Each playbook is one JSON file in `playbooks/`. Add your own the same way.
 8. **Max 2 repair cycles.** Then a human decides. No endless loops.
 9. **Approval belongs to a commit.** If the branch moves after you approve, release refuses to ship it.
 10. **Never touches `main`.** Work happens on `botdesk/task-N`. Release opens a **draft** PR; a human merges.
-11. **Budget guard.** Calls stop before the monthly or per-task budget is crossed.
+11. **Budget guard.** No new model call starts once the monthly or per-task budget is reached. The last call
+    before that can take spending over the limit.
 12. **Checks in a container.** With `checkImage` set, each check runs with no network, no API keys and no files except its
     worktree. Without it, checks run as you. See section 5.
 
@@ -179,15 +181,16 @@ an unknown key (a typo like `reviewPassScor`), a wrong type (`"port": "8080"`) o
 | Start | `./scripts/run-local.sh` (keys from Keychain) | `./deploy/deploy.sh user@host` |
 | Auto-start | `./scripts/autostart-mac.sh on` | systemd service, included |
 | Dashboard | http://localhost:8080 | `ssh -N -L 8080:localhost:8080 user@host` |
+| Good for | Demos, small repos | Nightly routines, bigger builds |
 
 The dashboard only answers requests whose Host header is `localhost`, `127.0.0.1`, `[::1]` or the bind address.
 This blocks DNS rebinding (a hostile site making its own domain point at 127.0.0.1). If you open it through another
 name, such as a Tailscale hostname, add that name to `"server": { "allowedHosts": ["my-vps"] }`.
-| Good for | Demos, small repos | Nightly routines, bigger builds |
 
 botdesk itself needs about 100 MB. **Your project's build and tests are the real cost**: a Maven build wants 1 to 2 GB.
 On a VPS, use at least 2 GB of RAM (Oracle Cloud Always Free Ampere A1 works).
-VPS setup: `deploy/setup-vps.sh` installs Java 21 and git, creates a locked-down `botdesk` user, and a systemd service.
+VPS setup: `deploy/setup-vps.sh` installs Java 21 and git, and creates a locked-down `botdesk` user.
+`deploy/deploy.sh` installs and starts the systemd service.
 The service may only write inside `/opt/botdesk/data`, and `git worktree add` writes into each project's `.git` folder,
 so **clone attached projects under `/opt/botdesk/data/repos/`** on the VPS (as the `botdesk` user).
 
@@ -205,7 +208,7 @@ Anything else goes to the lead, which can create tasks for you.
 
 ```bash
 ./build.sh          # builds botdesk.jar with plain javac
-./build.sh test     # 67 tests: real git repos, a scripted fake model; no network, no API cost
+./build.sh test     # 69 tests: real git repos, a scripted fake model; no network, no API cost
 BOTDESK_DOCKER_TESTS=1 ./build.sh test   # 5 more: hostile checks in real containers (needs Docker; GitHub runs these too)
 ```
 
@@ -272,6 +275,10 @@ Design decisions are recorded in [docs/adr/](docs/adr/).
   "too slow" message instead of hanging the orchestrator thread. Simple, but it is a time box, not a regex engine
   without backtracking.
 - **Breaker and rate limit state is in memory.** A restart forgets it. Fine while one process runs botdesk.
+- **A crash can strand a task.** A task that was running when the process died stays in progress and is not
+  picked up again.
+- **A release retry can fail.** If botdesk crashes after opening the pull request but before saving its URL, the
+  retry asks GitHub for a second pull request and the task fails.
 - **One engineer per task.** Next: the lead splits large features into ordered sub-tasks.
 - **Corrections loop.** Next: turn repeated review feedback into new playbook rules, with your approval.
 

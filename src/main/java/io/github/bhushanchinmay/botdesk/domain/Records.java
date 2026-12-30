@@ -11,7 +11,7 @@ public final class Records {
 
     private Records() {}
 
-    /** One line in a task's timeline. actor: leader | worker | validator | you | system. */
+    /** One line in a task's timeline. actor: lead | engineer | reviewer | gates | release | you | system. */
     public record Event(long id, long taskId, Instant at, String actor, String kind, String detail) {
         public Map<String, Object> toMap() {
             return ordered("id", id, "taskId", taskId, "at", at.toString(), "actor", actor, "kind", kind, "detail", detail);
@@ -25,7 +25,7 @@ public final class Records {
     public enum RequestKind { CONFIRM_TASK, FINAL_APPROVAL, ESCALATION, ERROR, BUDGET }
 
     /**
-     * Something only Chinmay can decide. outputVersion binds an approval to one exact output:
+     * Something only the user can decide. outputVersion binds an approval to one exact output:
      * if the output changes after the request was raised, the approval is refused as stale.
      */
     public record HumanRequest(long id, long taskId, RequestKind kind, String prompt, int outputVersion,
